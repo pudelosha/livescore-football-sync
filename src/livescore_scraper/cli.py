@@ -6,8 +6,8 @@ from pathlib import Path
 
 import requests
 
-from livescore_scraper.client import DEFAULT_PAGE_URL, LiveScoreScraper
-from livescore_scraper.export import write_fixtures_xlsx
+from livescore_scraper.client import DEFAULT_COMPETITION_URL, LiveScoreScraper
+from livescore_scraper.export import upsert_fixtures_xlsx
 
 
 DEFAULT_OUTPUT = Path("data/livescore_world_cup_2026_fixtures.xlsx")
@@ -27,9 +27,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Scrape LiveScore World Cup 2026 fixtures/results and export them to XLSX."
     )
-    parser.add_argument("--url", default=DEFAULT_PAGE_URL, help="LiveScore competition fixtures page URL.")
+    parser.add_argument(
+        "url",
+        nargs="?",
+        default=DEFAULT_COMPETITION_URL,
+        help="LiveScore competition base URL, for example https://www.livescore.com/en/football/international/world-cup-2026/",
+    )
+    parser.add_argument(
+        "--url",
+        dest="url_option",
+        help="Compatibility alias for the positional LiveScore competition base URL.",
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Destination .xlsx file.")
-    parser.add_argument("--limit", type=int, default=20, help="Maximum fixtures to request from LiveScore.")
+    parser.add_argument("--limit", type=int, default=200, help="Maximum rows to request per LiveScore page type.")
     parser.add_argument(
         "--timezone-offset",
         default="0",
@@ -47,12 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    competition_url = args.url_option or args.url
 
     if not args.insecure:
         _enable_native_truststore()
 
     scraper = LiveScoreScraper(
-        page_url=args.url,
+        competition_url=competition_url,
         limit=args.limit,
         timezone_offset=args.timezone_offset,
         locale=args.locale,
@@ -73,11 +84,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"LiveScore request failed: {exc}", file=sys.stderr)
         return 3
 
-    write_fixtures_xlsx(fixtures, args.output)
+    result = upsert_fixtures_xlsx(fixtures, args.output)
 
     if not args.quiet:
-        print(f"Saved {len(fixtures)} fixtures to {args.output}")
-        if scraper.last_endpoint:
-            print(f"Source endpoint: {scraper.last_endpoint}")
+        print(
+            f"Synced {len(fixtures)} LiveScore rows to {args.output} "
+            f"({result.inserted} inserted, {result.updated} updated, {result.unchanged} unchanged; "
+            f"{result.total} total in workbook)."
+        )
+        for endpoint in scraper.last_endpoints:
+            print(f"Source endpoint: {endpoint}")
 
     return 0

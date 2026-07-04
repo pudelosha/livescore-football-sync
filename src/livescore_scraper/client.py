@@ -14,8 +14,10 @@ from bs4 import BeautifulSoup
 from livescore_scraper.models import Fixture
 
 
-DEFAULT_PAGE_URL = "https://www.livescore.com/en/football/international/world-cup-2026/fixtures/"
+DEFAULT_COMPETITION_URL = "https://www.livescore.com/en/football/international/world-cup-2026/"
+DEFAULT_PAGE_URL = f"{DEFAULT_COMPETITION_URL}fixtures/"
 DEFAULT_API_BASE_URL = "https://prod-cdn-public-api.livescore.com"
+PAGE_TYPES = ("fixtures", "results")
 
 REQUEST_HEADERS = {
     "User-Agent": (
@@ -40,20 +42,20 @@ class PageContext:
 class LiveScoreScraper:
     def __init__(
         self,
-        page_url: str = DEFAULT_PAGE_URL,
-        limit: int = 20,
+        competition_url: str = DEFAULT_COMPETITION_URL,
+        limit: int = 200,
         timezone_offset: str = "0",
         locale: str | None = None,
         verify_tls: bool = True,
         timeout_seconds: int = 30,
     ) -> None:
-        self.page_url = page_url
+        self.competition_url = normalize_competition_url(competition_url)
         self.limit = limit
         self.timezone_offset = str(timezone_offset)
         self.locale = locale
         self.verify_tls = verify_tls
         self.timeout_seconds = timeout_seconds
-        self.last_endpoint: str | None = None
+        self.last_endpoints: list[str] = []
 
         self.session = requests.Session()
         self.session.headers.update(REQUEST_HEADERS)
@@ -62,21 +64,39 @@ class LiveScoreScraper:
             requests.packages.urllib3.disable_warnings()  # type: ignore[attr-defined]
 
     def scrape(self) -> list[Fixture]:
-        html = self._get_text(self.page_url)
-        context = extract_page_context(html, self.page_url)
+        fixtures: list[Fixture] = []
+        self.last_endpoints = []
+
+        for page_type in PAGE_TYPES:
+            fixtures.extend(self.scrape_page(page_type))
+
+        return sorted(fixtures, key=lambda fixture: fixture.kickoff or datetime.max)
+
+    def scrape_page(self, page_type: str) -> list[Fixture]:
+        if page_type not in PAGE_TYPES:
+            raise ValueError(f"Unsupported page type: {page_type}")
+
+        page_url = build_page_url(self.competition_url, page_type)
+        html = self._get_text(page_url)
+        context = extract_page_context(html, page_url)
         locale = self.locale or context.locale
-        endpoint = build_fixtures_endpoint(
+        endpoint = build_competition_endpoint(
             api_base_url=context.api_base_url,
             competition_id=context.competition_id,
+            page_type=page_type,
             timezone_offset=self.timezone_offset,
             limit=self.limit,
             locale=locale,
         )
-        self.last_endpoint = endpoint
+        self.last_endpoints.append(endpoint)
 
         payload = self._get_json(endpoint)
-        fixtures = parse_compact_payload(payload, source_endpoint=endpoint, page_url=self.page_url)
-        return sorted(fixtures, key=lambda fixture: fixture.kickoff or datetime.max)
+        return parse_compact_payload(
+            payload,
+            source_endpoint=endpoint,
+            page_url=page_url,
+            list_type=page_type,
+        )
 
     def _get_text(self, url: str) -> str:
         response = self.session.get(url, timeout=self.timeout_seconds, verify=self.verify_tls)
@@ -110,19 +130,45 @@ def extract_page_context(html: str, page_url: str) -> PageContext:
     )
 
 
-def build_fixtures_endpoint(
+def normalize_competition_url(url: str) -> str:
+    normalized = url.strip()
+    for suffix in ("/fixtures/", "/results/", "/fixtures", "/results"):
+        if normalized.endswith(suffix):
+            normalized = normalized[: -len(suffix)]
+            break
+
+    return normalized.rstrip("/") + "/"
+
+
+def build_page_url(competition_url: str, page_type: str) -> str:
+    if page_type not in PAGE_TYPES:
+        raise ValueError(f"Unsupported page type: {page_type}")
+    return urljoin(normalize_competition_url(competition_url), f"{page_type}/")
+
+
+def build_competition_endpoint(
     api_base_url: str,
     competition_id: str,
+    page_type: str,
     timezone_offset: str,
     limit: int,
     locale: str,
 ) -> str:
+    if page_type not in PAGE_TYPES:
+        raise ValueError(f"Unsupported page type: {page_type}")
+
+    endpoint_type = "fixtures-w" if page_type == "fixtures" else "results-w"
     base = api_base_url.rstrip("/")
     query = urlencode({"limit": limit, "locale": locale})
-    return f"{base}/v1/api/app/competition/{competition_id}/fixtures-w/{timezone_offset}?{query}"
+    return f"{base}/v1/api/app/competition/{competition_id}/{endpoint_type}/{timezone_offset}?{query}"
 
 
-def parse_compact_payload(payload: dict[str, Any], source_endpoint: str, page_url: str) -> list[Fixture]:
+def parse_compact_payload(
+    payload: dict[str, Any],
+    source_endpoint: str,
+    page_url: str,
+    list_type: str = "fixtures",
+) -> list[Fixture]:
     fixtures: list[Fixture] = []
     stages = payload.get("Stages") or []
 
@@ -135,6 +181,7 @@ def parse_compact_payload(payload: dict[str, Any], source_endpoint: str, page_ur
                 payload=payload,
                 source_endpoint=source_endpoint,
                 page_url=page_url,
+                list_type=list_type,
             )
             fixtures.append(fixture)
 
@@ -147,12 +194,14 @@ def parse_compact_event(
     payload: dict[str, Any],
     source_endpoint: str,
     page_url: str,
+    list_type: str = "fixtures",
 ) -> Fixture:
     home = _first_team(event.get("T1"))
     away = _first_team(event.get("T2"))
     event_id = _as_text(event.get("Eid"))
 
     return Fixture(
+        list_type=list_type,
         competition_id=_as_text(payload.get("CompId") or stage.get("CompId")),
         competition_name=_as_text(payload.get("CompN") or stage.get("CompN") or stage.get("Cnm")),
         competition_country=_as_text(payload.get("CompD") or stage.get("CompD")),
@@ -196,7 +245,7 @@ def normalize_status(event: dict[str, Any]) -> str:
 
     if raw_status == "NS" or status_id == 1:
         return "Upcoming"
-    if raw_status in {"FT", "AET", "AP", "Pen."}:
+    if raw_status in {"FT", "AET", "AP", "Pen."} or status_id in {6, 7, 11, 12, 13}:
         return "Finished"
     if raw_status in {"HT", "ET"} or raw_status.endswith("'") or status_id == 2:
         return "Live"
@@ -207,8 +256,10 @@ def normalize_status(event: dict[str, Any]) -> str:
 
 def build_match_url(page_url: str, home_team: Any, away_team: Any, event_id: str) -> str:
     competition_url = page_url.rstrip("/")
-    if competition_url.endswith("/fixtures"):
-        competition_url = competition_url[: -len("/fixtures")]
+    for suffix in ("/fixtures", "/results"):
+        if competition_url.endswith(suffix):
+            competition_url = competition_url[: -len(suffix)]
+            break
 
     slug = f"{_slugify(home_team)}-vs-{_slugify(away_team)}".strip("-")
     if not slug:

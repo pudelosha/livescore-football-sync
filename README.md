@@ -14,6 +14,7 @@ python -m pip install -e ".[dev]"
 
 ```powershell
 python scrape_results.py
+python scrape_results.py "https://www.livescore.com/en/football/international/world-cup-2026/"
 ```
 
 Default output:
@@ -26,31 +27,43 @@ Useful options:
 
 ```powershell
 python scrape_results.py --output data/world_cup.xlsx
-python scrape_results.py --limit 20
+python scrape_results.py --limit 200
 python scrape_results.py --timezone-offset 0
 python scrape_results.py --insecure
 ```
 
 Use `--insecure` only if local Python TLS verification cannot validate the LiveScore certificate. The project includes `truststore` so normal runs can use the Windows certificate store.
 
+Each run syncs the workbook instead of replacing it blindly:
+
+- New `Event ID` values are inserted.
+- Existing `Event ID` rows are updated when score, status, team, stage, URL, or source details change.
+- Existing rows not returned by the latest LiveScore scrape are kept.
+
 ## Page Structure Notes
 
-Target page:
+Target competition:
 
-https://www.livescore.com/en/football/international/world-cup-2026/fixtures/
+https://www.livescore.com/en/football/international/world-cup-2026/
+
+The script derives both pages from that base URL:
+
+- `/fixtures/` for live and scheduled matches.
+- `/results/` for completed matches.
 
 LiveScore is a Next.js app. The useful structure is:
 
 - `script#serverToClientVariables` contains `window.__PUBLIC_RUNTIME_CONFIG__`, including `PUBLIC_API_URL`.
 - `script#__NEXT_DATA__` contains `props.pageProps`, including `competitionId` and limited server-rendered fixture data.
-- The fixture tiles are rendered from structured event objects, not stable readable CSS classes.
-- The public API used by the page for this competition is:
+- The match tiles are rendered from structured event objects, not stable readable CSS classes.
+- The public API used by the pages for this competition is:
 
 ```text
 {PUBLIC_API_URL}/v1/api/app/competition/{competitionId}/fixtures-w/{timezoneOffset}?limit={limit}&locale={locale}
+{PUBLIC_API_URL}/v1/api/app/competition/{competitionId}/results-w/{timezoneOffset}?limit={limit}&locale={locale}
 ```
 
-For the current target page, the competition id is `734`. With `limit=20`, LiveScore returns 16 fixture events across R16, QF, SF, Third Place Play-Off, and Final.
+For the current target page, the competition id is `734`. The default `limit=200` is intentionally high enough to collect all currently returned fixtures and results.
 
 Important JSON fields:
 
