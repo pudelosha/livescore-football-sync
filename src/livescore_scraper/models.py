@@ -1,0 +1,31 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+
+@dataclass(frozen=True)
+class Fixture:
+    competition_id: str
+    competition_name: str
+    competition_country: str
+    stage_id: str
+    stage_name: str
+    stage_code: str
+    event_id: str
+    kickoff: datetime | None
+    home_team: str
+    away_team: str
+    home_abbr: str
+    away_abbr: str
+    home_team_id: str
+    away_team_id: str
+    home_score: str
+    away_score: str
+    penalty_home_score: str
+    penalty_away_score: str
+    status: str
+    status_raw: str
+    round_info: str
+    match_url: str
+    source_endpoint: str

@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from urllib.parse import urljoin, urlencode
+
+import requests
+from bs4 import BeautifulSoup
+
+from livescore_scraper.models import Fixture
+
+
+DEFAULT_PAGE_URL = "https://www.livescore.com/en/football/international/world-cup-2026/fixtures/"
+DEFAULT_API_BASE_URL = "https://prod-cdn-public-api.livescore.com"
+
+REQUEST_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.livescore.com/",
+}
+
+
+@dataclass(frozen=True)
+class PageContext:
+    page_url: str
+    api_base_url: str
+    competition_id: str
+    locale: str
+    initial_data: dict[str, Any]
+
+
+class LiveScoreScraper:
+    def __init__(
+        self,
+        page_url: str = DEFAULT_PAGE_URL,
+        limit: int = 20,
+        timezone_offset: str = "0",
+        locale: str | None = None,
+        verify_tls: bool = True,
+        timeout_seconds: int = 30,
+    ) -> None:
+        self.page_url = page_url
+        self.limit = limit
+        self.timezone_offset = str(timezone_offset)
+        self.locale = locale
+        self.verify_tls = verify_tls
+        self.timeout_seconds = timeout_seconds
+        self.last_endpoint: str | None = None
+
+        self.session = requests.Session()
+        self.session.headers.update(REQUEST_HEADERS)
+
+        if not verify_tls:
+            requests.packages.urllib3.disable_warnings()  # type: ignore[attr-defined]
+
+    def scrape(self) -> list[Fixture]:
+        html = self._get_text(self.page_url)
+        context = extract_page_context(html, self.page_url)
+        locale = self.locale or context.locale
+        endpoint = build_fixtures_endpoint(
+            api_base_url=context.api_base_url,
+            competition_id=context.competition_id,
+            timezone_offset=self.timezone_offset,
+            limit=self.limit,
+            locale=locale,
+        )
+        self.last_endpoint = endpoint
+
+        payload = self._get_json(endpoint)
+        fixtures = parse_compact_payload(payload, source_endpoint=endpoint, page_url=self.page_url)
+        return sorted(fixtures, key=lambda fixture: fixture.kickoff or datetime.max)
+
+    def _get_text(self, url: str) -> str:
+        response = self.session.get(url, timeout=self.timeout_seconds, verify=self.verify_tls)
+        response.raise_for_status()
+        return response.text
+
+    def _get_json(self, url: str) -> dict[str, Any]:
+        response = self.session.get(url, timeout=self.timeout_seconds, verify=self.verify_tls)
+        response.raise_for_status()
+        return response.json()
+
+
+def extract_page_context(html: str, page_url: str) -> PageContext:
+    soup = BeautifulSoup(html, "html.parser")
+
+    runtime_config = _extract_runtime_config(soup)
+    next_data = _extract_next_data(soup)
+    page_props = next_data.get("props", {}).get("pageProps", {})
+    initial_data = page_props.get("initialData") or {}
+
+    competition_id = page_props.get("competitionId") or _first_section_value(initial_data, "id")
+    if not competition_id:
+        raise ValueError("Could not find LiveScore competition id in page data.")
+
+    return PageContext(
+        page_url=page_url,
+        api_base_url=runtime_config.get("PUBLIC_API_URL") or DEFAULT_API_BASE_URL,
+        competition_id=str(competition_id),
+        locale=next_data.get("locale") or "en",
+        initial_data=initial_data,
+    )
+
+
+def build_fixtures_endpoint(
+    api_base_url: str,
+    competition_id: str,
+    timezone_offset: str,
+    limit: int,
+    locale: str,
+) -> str:
+    base = api_base_url.rstrip("/")
+    query = urlencode({"limit": limit, "locale": locale})
+    return f"{base}/v1/api/app/competition/{competition_id}/fixtures-w/{timezone_offset}?{query}"
+
+
+def parse_compact_payload(payload: dict[str, Any], source_endpoint: str, page_url: str) -> list[Fixture]:
+    fixtures: list[Fixture] = []
+    stages = payload.get("Stages") or []
+
+    for stage in stages:
+        events = stage.get("Events") or []
+        for event in events:
+            fixture = parse_compact_event(
+                event=event,
+                stage=stage,
+                payload=payload,
+                source_endpoint=source_endpoint,
+                page_url=page_url,
+            )
+            fixtures.append(fixture)
+
+    return fixtures
+
+
+def parse_compact_event(
+    event: dict[str, Any],
+    stage: dict[str, Any],
+    payload: dict[str, Any],
+    source_endpoint: str,
+    page_url: str,
+) -> Fixture:
+    home = _first_team(event.get("T1"))
+    away = _first_team(event.get("T2"))
+    event_id = _as_text(event.get("Eid"))
+
+    return Fixture(
+        competition_id=_as_text(payload.get("CompId") or stage.get("CompId")),
+        competition_name=_as_text(payload.get("CompN") or stage.get("CompN") or stage.get("Cnm")),
+        competition_country=_as_text(payload.get("CompD") or stage.get("CompD")),
+        stage_id=_as_text(stage.get("Sid")),
+        stage_name=_as_text(stage.get("Snm") or stage.get("CompST")),
+        stage_code=_as_text(stage.get("Scd")),
+        event_id=event_id,
+        kickoff=parse_livescore_datetime(event.get("Esd")),
+        home_team=_as_text(home.get("Nm")),
+        away_team=_as_text(away.get("Nm")),
+        home_abbr=_as_text(home.get("Abr")),
+        away_abbr=_as_text(away.get("Abr")),
+        home_team_id=_as_text(home.get("ID")),
+        away_team_id=_as_text(away.get("ID")),
+        home_score=_score_value(event, "Tr1"),
+        away_score=_score_value(event, "Tr2"),
+        penalty_home_score=_score_value(event, "Trp1"),
+        penalty_away_score=_score_value(event, "Trp2"),
+        status=normalize_status(event),
+        status_raw=_as_text(event.get("Eps")),
+        round_info=_as_text(event.get("ErnInf")),
+        match_url=build_match_url(page_url, home.get("Nm"), away.get("Nm"), event_id),
+        source_endpoint=source_endpoint,
+    )
+
+
+def parse_livescore_datetime(value: Any) -> datetime | None:
+    if value in (None, ""):
+        return None
+
+    text = str(value)
+    try:
+        return datetime.strptime(text, "%Y%m%d%H%M%S")
+    except ValueError:
+        return None
+
+
+def normalize_status(event: dict[str, Any]) -> str:
+    raw_status = _as_text(event.get("Eps"))
+    status_id = event.get("Esid")
+
+    if raw_status == "NS" or status_id == 1:
+        return "Upcoming"
+    if raw_status in {"FT", "AET", "AP", "Pen."}:
+        return "Finished"
+    if raw_status in {"HT", "ET"} or raw_status.endswith("'") or status_id == 2:
+        return "Live"
+    if raw_status:
+        return raw_status
+    return _as_text(status_id) or "Unknown"
+
+
+def build_match_url(page_url: str, home_team: Any, away_team: Any, event_id: str) -> str:
+    competition_url = page_url.rstrip("/")
+    if competition_url.endswith("/fixtures"):
+        competition_url = competition_url[: -len("/fixtures")]
+
+    slug = f"{_slugify(home_team)}-vs-{_slugify(away_team)}".strip("-")
+    if not slug:
+        slug = "match"
+
+    return urljoin(competition_url + "/", f"{slug}/{event_id}/")
+
+
+def _extract_runtime_config(soup: BeautifulSoup) -> dict[str, Any]:
+    script = soup.find("script", id="serverToClientVariables")
+    if not script or not script.string:
+        return {}
+
+    match = re.search(r"window\.__PUBLIC_RUNTIME_CONFIG__\s*=\s*(\{.*?\})\s*;?\s*$", script.string, re.S)
+    if not match:
+        return {}
+
+    return json.loads(match.group(1))
+
+
+def _extract_next_data(soup: BeautifulSoup) -> dict[str, Any]:
+    script = soup.find("script", id="__NEXT_DATA__")
+    if not script or not script.string:
+        raise ValueError("Could not find Next.js __NEXT_DATA__ script on the page.")
+
+    return json.loads(script.string)
+
+
+def _first_section_value(initial_data: dict[str, Any], key: str) -> Any:
+    sections = initial_data.get("sections") or []
+    if not sections:
+        return None
+    return sections[0].get(key)
+
+
+def _first_team(value: Any) -> dict[str, Any]:
+    if isinstance(value, list) and value and isinstance(value[0], dict):
+        return value[0]
+    return {}
+
+
+def _score_value(event: dict[str, Any], key: str) -> str:
+    value = event.get(key)
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _as_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _slugify(value: Any) -> str:
+    text = unicodedata.normalize("NFKD", _as_text(value))
+    text = text.encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[^a-zA-Z0-9]+", "-", text.lower())
+    return text.strip("-")
