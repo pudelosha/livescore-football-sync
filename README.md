@@ -24,6 +24,7 @@ python schedule_sync.py
 python live_sync.py
 python finalize_sync.py
 python results_sync.py
+python parent_sync.py
 ```
 
 Default output:
@@ -52,6 +53,7 @@ python scrape_results.py --insecure
 python live_sync.py --loop
 python finalize_sync.py --loop --interval-seconds 60
 python schedule_sync.py --loop --max-runs 1
+python parent_sync.py --duration-hours 8
 ```
 
 Use `--insecure` only if local Python TLS verification cannot validate the LiveScore certificate. The project includes `truststore` so normal runs can use the Windows certificate store.
@@ -75,6 +77,20 @@ Each dedicated script is one-shot by default. Add `--loop` to run it like a simp
 - `live_sync.py`: 60 seconds.
 - `finalize_sync.py`: 60 seconds.
 - `results_sync.py`: 86400 seconds.
+
+Parent service runner:
+
+- `parent_sync.py`: runs `schedule`, `live`, `finalize`, and `results` sequentially in one process using the default intervals above.
+- It checks whether the XLSX workbook is writable before each cycle, so the scripts do not compete with Excel or each other.
+- It is the recommended local overnight runner.
+
+Examples:
+
+```powershell
+.\.venv\Scripts\python.exe .\parent_sync.py --duration-hours 8
+.\.venv\Scripts\python.exe .\parent_sync.py "https://www.livescore.com/en/football/england/premier-league/" --output ".\data\livescore_premier_league.xlsx" --duration-hours 8
+.\.venv\Scripts\python.exe .\parent_sync.py --no-immediate-results
+```
 
 Workbook states:
 
