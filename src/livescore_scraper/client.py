@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from urllib.parse import urljoin, urlencode
@@ -91,12 +92,31 @@ class LiveScoreScraper:
         self.last_endpoints.append(endpoint)
 
         payload = self._get_json(endpoint)
-        return parse_compact_payload(
+        fixtures = parse_compact_payload(
             payload,
             source_endpoint=endpoint,
             page_url=page_url,
             list_type=page_type,
         )
+        return self._enrich_score_breakdowns(fixtures, context.api_base_url)
+
+    def _enrich_score_breakdowns(self, fixtures: list[Fixture], api_base_url: str) -> list[Fixture]:
+        enriched: list[Fixture] = []
+        for fixture in fixtures:
+            if not _needs_score_breakdown_enrichment(fixture):
+                enriched.append(fixture)
+                continue
+
+            endpoint = build_incidents_endpoint(api_base_url, fixture.event_id, self.locale or "en")
+            try:
+                details = self._get_json(endpoint)
+            except requests.RequestException:
+                enriched.append(fixture)
+                continue
+
+            enriched.append(apply_score_breakdown(fixture, details))
+
+        return enriched
 
     def _get_text(self, url: str) -> str:
         response = self.session.get(url, timeout=self.timeout_seconds, verify=self.verify_tls)
@@ -163,6 +183,12 @@ def build_competition_endpoint(
     return f"{base}/v1/api/app/competition/{competition_id}/{endpoint_type}/{timezone_offset}?{query}"
 
 
+def build_incidents_endpoint(api_base_url: str, event_id: str, locale: str) -> str:
+    base = api_base_url.rstrip("/")
+    query = urlencode({"locale": locale})
+    return f"{base}/v1/api/app/incidents/soccer/{event_id}?{query}"
+
+
 def parse_compact_payload(
     payload: dict[str, Any],
     source_endpoint: str,
@@ -199,6 +225,11 @@ def parse_compact_event(
     home = _first_team(event.get("T1"))
     away = _first_team(event.get("T2"))
     event_id = _as_text(event.get("Eid"))
+    status = normalize_status(event)
+    regular_home_score = _regular_time_score(event, home_key="Tr1", regular_key="Tr1OR", status=status)
+    regular_away_score = _regular_time_score(event, home_key="Tr2", regular_key="Tr2OR", status=status)
+    after_extra_time_home_score = _score_value(event, "Tr1ET")
+    after_extra_time_away_score = _score_value(event, "Tr2ET")
 
     return Fixture(
         list_type=list_type,
@@ -218,13 +249,40 @@ def parse_compact_event(
         away_team_id=_as_text(away.get("ID")),
         home_score=_score_value(event, "Tr1"),
         away_score=_score_value(event, "Tr2"),
+        regular_home_score=regular_home_score,
+        regular_away_score=regular_away_score,
+        after_extra_time_home_score=after_extra_time_home_score,
+        after_extra_time_away_score=after_extra_time_away_score,
+        extra_time_home_goals=_score_difference(after_extra_time_home_score, regular_home_score),
+        extra_time_away_goals=_score_difference(after_extra_time_away_score, regular_away_score),
         penalty_home_score=_score_value(event, "Trp1"),
         penalty_away_score=_score_value(event, "Trp2"),
-        status=normalize_status(event),
+        status=status,
         status_raw=_as_text(event.get("Eps")),
         round_info=_as_text(event.get("ErnInf")),
         match_url=build_match_url(page_url, home.get("Nm"), away.get("Nm"), event_id),
         source_endpoint=source_endpoint,
+    )
+
+
+def apply_score_breakdown(fixture: Fixture, details: dict[str, Any]) -> Fixture:
+    regular_home_score = _score_value(details, "Tr1OR") or fixture.regular_home_score
+    regular_away_score = _score_value(details, "Tr2OR") or fixture.regular_away_score
+    after_extra_time_home_score = _score_value(details, "Tr1ET") or fixture.after_extra_time_home_score
+    after_extra_time_away_score = _score_value(details, "Tr2ET") or fixture.after_extra_time_away_score
+    penalty_home_score = _score_value(details, "Trp1") or fixture.penalty_home_score
+    penalty_away_score = _score_value(details, "Trp2") or fixture.penalty_away_score
+
+    return replace(
+        fixture,
+        regular_home_score=regular_home_score,
+        regular_away_score=regular_away_score,
+        after_extra_time_home_score=after_extra_time_home_score,
+        after_extra_time_away_score=after_extra_time_away_score,
+        extra_time_home_goals=_score_difference(after_extra_time_home_score, regular_home_score),
+        extra_time_away_goals=_score_difference(after_extra_time_away_score, regular_away_score),
+        penalty_home_score=penalty_home_score,
+        penalty_away_score=penalty_away_score,
     )
 
 
@@ -306,6 +364,31 @@ def _score_value(event: dict[str, Any], key: str) -> str:
     if value is None:
         return ""
     return str(value)
+
+
+def _regular_time_score(event: dict[str, Any], home_key: str, regular_key: str, status: str) -> str:
+    regular_score = _score_value(event, regular_key)
+    if regular_score:
+        return regular_score
+    if status == "Finished" and not _score_value(event, "Tr1ET") and not _score_value(event, "Tr2ET"):
+        return _score_value(event, home_key)
+    return ""
+
+
+def _score_difference(later_score: str, earlier_score: str) -> str:
+    if later_score == "" or earlier_score == "":
+        return ""
+
+    try:
+        return str(int(later_score) - int(earlier_score))
+    except ValueError:
+        return ""
+
+
+def _needs_score_breakdown_enrichment(fixture: Fixture) -> bool:
+    if not fixture.event_id or fixture.status == "Upcoming":
+        return False
+    return fixture.regular_home_score == "" or fixture.regular_away_score == ""
 
 
 def _as_text(value: Any) -> str:

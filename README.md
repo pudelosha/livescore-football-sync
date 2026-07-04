@@ -61,9 +61,17 @@ LiveScore is a Next.js app. The useful structure is:
 ```text
 {PUBLIC_API_URL}/v1/api/app/competition/{competitionId}/fixtures-w/{timezoneOffset}?limit={limit}&locale={locale}
 {PUBLIC_API_URL}/v1/api/app/competition/{competitionId}/results-w/{timezoneOffset}?limit={limit}&locale={locale}
+{PUBLIC_API_URL}/v1/api/app/incidents/soccer/{eventId}?locale={locale}
 ```
 
 For the current target page, the competition id is `734`. The default `limit=200` is intentionally high enough to collect all currently returned fixtures and results.
+
+The incidents endpoint is used when a finished match needs a score breakdown:
+
+- `Tr1`, `Tr2`: final score, excluding penalty shootout goals.
+- `Tr1OR`, `Tr2OR`: regular-time score after 90 minutes.
+- `Tr1ET`, `Tr2ET`: score after extra time.
+- `Trp1`, `Trp2`: penalty shootout score.
 
 Important JSON fields:
 

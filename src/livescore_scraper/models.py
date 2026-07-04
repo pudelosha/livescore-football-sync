@@ -23,6 +23,12 @@ class Fixture:
     away_team_id: str
     home_score: str
     away_score: str
+    regular_home_score: str
+    regular_away_score: str
+    after_extra_time_home_score: str
+    after_extra_time_away_score: str
+    extra_time_home_goals: str
+    extra_time_away_goals: str
     penalty_home_score: str
     penalty_away_score: str
     status: str

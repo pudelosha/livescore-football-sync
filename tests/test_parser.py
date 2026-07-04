@@ -1,6 +1,11 @@
 from datetime import datetime
 
-from livescore_scraper.client import build_page_url, normalize_competition_url, parse_compact_payload
+from livescore_scraper.client import (
+    apply_score_breakdown,
+    build_page_url,
+    normalize_competition_url,
+    parse_compact_payload,
+)
 
 
 def test_build_page_url_accepts_base_fixtures_or_results_urls():
@@ -56,6 +61,8 @@ def test_parse_compact_payload_normalizes_fixture_rows():
     assert fixture.away_team == "Morocco"
     assert fixture.home_score == "0"
     assert fixture.away_score == "0"
+    assert fixture.regular_home_score == ""
+    assert fixture.regular_away_score == ""
     assert fixture.status == "Live"
     assert fixture.match_url.endswith("/canada-vs-morocco/1417902/")
 
@@ -99,4 +106,85 @@ def test_parse_results_payload_marks_completed_rows():
     assert fixture.status == "Finished"
     assert fixture.home_score == "1"
     assert fixture.away_score == "0"
+    assert fixture.regular_home_score == "1"
+    assert fixture.regular_away_score == "0"
     assert fixture.match_url.endswith("/colombia-vs-ghana/1691882/")
+
+
+def test_apply_score_breakdown_handles_extra_time_result():
+    payload = {
+        "CompN": "World Cup",
+        "CompId": "734",
+        "Stages": [
+            {
+                "Sid": "23864",
+                "Snm": "R32",
+                "Events": [
+                    {
+                        "Eid": "1691880",
+                        "T1": [{"Nm": "Argentina"}],
+                        "T2": [{"Nm": "Cape Verde"}],
+                        "Tr1": "3",
+                        "Tr2": "2",
+                        "Tr1ET": "3",
+                        "Tr2ET": "2",
+                        "Eps": "AET",
+                        "Esid": 11,
+                    }
+                ],
+            }
+        ],
+    }
+    fixture = parse_compact_payload(payload, "https://example.test/results", "https://example.test/results/")[0]
+
+    enriched = apply_score_breakdown(fixture, {"Tr1OR": "1", "Tr2OR": "1", "Tr1ET": "3", "Tr2ET": "2"})
+
+    assert enriched.regular_home_score == "1"
+    assert enriched.regular_away_score == "1"
+    assert enriched.after_extra_time_home_score == "3"
+    assert enriched.after_extra_time_away_score == "2"
+    assert enriched.extra_time_home_goals == "2"
+    assert enriched.extra_time_away_goals == "1"
+
+
+def test_apply_score_breakdown_handles_penalties_after_extra_time():
+    payload = {
+        "CompN": "World Cup",
+        "CompId": "734",
+        "Stages": [
+            {
+                "Sid": "23864",
+                "Snm": "R32",
+                "Events": [
+                    {
+                        "Eid": "1691881",
+                        "T1": [{"Nm": "Australia"}],
+                        "T2": [{"Nm": "Egypt"}],
+                        "Tr1": "1",
+                        "Tr2": "1",
+                        "Tr1ET": "1",
+                        "Tr2ET": "1",
+                        "Trp1": "2",
+                        "Trp2": "4",
+                        "Eps": "AP",
+                        "Esid": 13,
+                    }
+                ],
+            }
+        ],
+    }
+    fixture = parse_compact_payload(payload, "https://example.test/results", "https://example.test/results/")[0]
+
+    enriched = apply_score_breakdown(
+        fixture,
+        {"Tr1OR": "1", "Tr2OR": "1", "Tr1ET": "1", "Tr2ET": "1", "Trp1": "2", "Trp2": "4"},
+    )
+
+    assert enriched.regular_home_score == "1"
+    assert enriched.regular_away_score == "1"
+    assert enriched.after_extra_time_home_score == "1"
+    assert enriched.after_extra_time_away_score == "1"
+    assert enriched.extra_time_home_goals == "0"
+    assert enriched.extra_time_away_goals == "0"
+    assert enriched.penalty_home_score == "2"
+    assert enriched.penalty_away_score == "4"

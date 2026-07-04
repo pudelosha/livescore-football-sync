@@ -84,7 +84,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"LiveScore request failed: {exc}", file=sys.stderr)
         return 3
 
-    result = upsert_fixtures_xlsx(fixtures, args.output)
+    try:
+        result = upsert_fixtures_xlsx(fixtures, args.output)
+    except PermissionError:
+        print(
+            f"Could not write {args.output}. Close the workbook if it is open and run the sync again.",
+            file=sys.stderr,
+        )
+        return 4
 
     if not args.quiet:
         print(
