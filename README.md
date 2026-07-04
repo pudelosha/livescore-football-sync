@@ -27,6 +27,10 @@ Useful options:
 
 ```powershell
 python scrape_results.py --output data/world_cup.xlsx
+python scrape_results.py --mode schedule
+python scrape_results.py --mode live
+python scrape_results.py --mode finalize
+python scrape_results.py --mode results
 python scrape_results.py --limit 200
 python scrape_results.py --timezone-offset 0
 python scrape_results.py --insecure
@@ -39,6 +43,20 @@ Each run syncs the workbook instead of replacing it blindly:
 - New `Event ID` values are inserted.
 - Existing `Event ID` rows are updated when score, status, team, stage, URL, or source details change.
 - Existing rows not returned by the latest LiveScore scrape are kept.
+
+Suggested service modes:
+
+- `--mode schedule`: hourly fixture schedule sync. Calls only the competition `/fixtures/` endpoint and updates future/live rows, including unknown teams that later become known.
+- `--mode live`: frequent live sync. Also calls only the competition `/fixtures/` endpoint, so it updates all live matches for the competition without one request per match.
+- `--mode finalize`: frequent closing sync. Calls competition `/fixtures/` and `/results/`; when a due match disappears from fixtures, results data can finalize it. Individual `/incidents/soccer/{eventId}` calls are only used when finished matches need regular-time / extra-time / penalty breakdown and are skipped once that detail already exists locally.
+- `--mode results`: results-only safety sync, useful for a daily reconciliation job.
+
+Workbook states:
+
+- `Scheduled`: match has not started.
+- `Live`: match is in progress.
+- `Finalized`: finished match has been processed.
+- `Postponed` / `Cancelled`: used when LiveScore exposes those statuses.
 
 ## Page Structure Notes
 

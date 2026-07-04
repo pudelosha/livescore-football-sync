@@ -49,6 +49,7 @@ class LiveScoreScraper:
         locale: str | None = None,
         verify_tls: bool = True,
         timeout_seconds: int = 30,
+        skip_detail_event_ids: set[str] | None = None,
     ) -> None:
         self.competition_url = normalize_competition_url(competition_url)
         self.limit = limit
@@ -57,6 +58,7 @@ class LiveScoreScraper:
         self.verify_tls = verify_tls
         self.timeout_seconds = timeout_seconds
         self.last_endpoints: list[str] = []
+        self.skip_detail_event_ids = skip_detail_event_ids or set()
 
         self.session = requests.Session()
         self.session.headers.update(REQUEST_HEADERS)
@@ -73,7 +75,7 @@ class LiveScoreScraper:
 
         return sorted(fixtures, key=lambda fixture: fixture.kickoff or datetime.max)
 
-    def scrape_page(self, page_type: str) -> list[Fixture]:
+    def scrape_page(self, page_type: str, enrich_score_breakdowns: bool = True) -> list[Fixture]:
         if page_type not in PAGE_TYPES:
             raise ValueError(f"Unsupported page type: {page_type}")
 
@@ -98,12 +100,18 @@ class LiveScoreScraper:
             page_url=page_url,
             list_type=page_type,
         )
+        if not enrich_score_breakdowns:
+            return fixtures
+
         return self._enrich_score_breakdowns(fixtures, context.api_base_url)
 
     def _enrich_score_breakdowns(self, fixtures: list[Fixture], api_base_url: str) -> list[Fixture]:
         enriched: list[Fixture] = []
         for fixture in fixtures:
             if not _needs_score_breakdown_enrichment(fixture):
+                enriched.append(fixture)
+                continue
+            if fixture.event_id in self.skip_detail_event_ids:
                 enriched.append(fixture)
                 continue
 
@@ -232,6 +240,7 @@ def parse_compact_event(
     after_extra_time_away_score = _score_value(event, "Tr2ET")
 
     return Fixture(
+        sync_state=normalize_sync_state(event, status),
         list_type=list_type,
         competition_id=_as_text(payload.get("CompId") or stage.get("CompId")),
         competition_name=_as_text(payload.get("CompN") or stage.get("CompN") or stage.get("Cnm")),
@@ -301,6 +310,10 @@ def normalize_status(event: dict[str, Any]) -> str:
     raw_status = _as_text(event.get("Eps"))
     status_id = event.get("Esid")
 
+    if _is_cancelled(raw_status):
+        return "Cancelled"
+    if _is_postponed(raw_status):
+        return "Postponed"
     if raw_status == "NS" or status_id == 1:
         return "Upcoming"
     if raw_status in {"FT", "AET", "AP", "Pen."} or status_id in {6, 7, 11, 12, 13}:
@@ -310,6 +323,18 @@ def normalize_status(event: dict[str, Any]) -> str:
     if raw_status:
         return raw_status
     return _as_text(status_id) or "Unknown"
+
+
+def normalize_sync_state(event: dict[str, Any], status: str) -> str:
+    if status == "Finished":
+        return "Finalized"
+    if status == "Live":
+        return "Live"
+    if status in {"Cancelled", "Postponed"}:
+        return status
+    if status == "Upcoming":
+        return "Scheduled"
+    return status or "Unknown"
 
 
 def build_match_url(page_url: str, home_team: Any, away_team: Any, event_id: str) -> str:
@@ -386,9 +411,17 @@ def _score_difference(later_score: str, earlier_score: str) -> str:
 
 
 def _needs_score_breakdown_enrichment(fixture: Fixture) -> bool:
-    if not fixture.event_id or fixture.status == "Upcoming":
+    if not fixture.event_id or fixture.status != "Finished":
         return False
     return fixture.regular_home_score == "" or fixture.regular_away_score == ""
+
+
+def _is_cancelled(raw_status: str) -> bool:
+    return raw_status.upper() in {"CANC", "CAN", "CANCELLED", "CANCELED", "ABD", "ABAN"}
+
+
+def _is_postponed(raw_status: str) -> bool:
+    return raw_status.upper() in {"POSTP", "POSTP.", "PPD", "PST", "POSTPONED", "SUSP"}
 
 
 def _as_text(value: Any) -> str:

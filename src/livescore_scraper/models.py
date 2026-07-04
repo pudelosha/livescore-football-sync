@@ -6,6 +6,7 @@ from datetime import datetime
 
 @dataclass(frozen=True)
 class Fixture:
+    sync_state: str
     list_type: str
     competition_id: str
     competition_name: str

@@ -12,6 +12,7 @@ from livescore_scraper.models import Fixture
 
 
 HEADERS = [
+    "Sync State",
     "List Type",
     "Competition",
     "Stage",
@@ -37,6 +38,17 @@ HEADERS = [
     "Match URL",
     "Source Endpoint",
 ]
+
+PRESERVE_IF_INCOMING_EMPTY = {
+    "Regular Time Home",
+    "Regular Time Away",
+    "After Extra Time Home",
+    "After Extra Time Away",
+    "Extra Time Home Goals",
+    "Extra Time Away Goals",
+    "Penalty Home",
+    "Penalty Away",
+}
 
 
 class UpsertResult(NamedTuple):
@@ -81,8 +93,8 @@ def upsert_fixtures_xlsx(fixtures: list[Fixture], output_path: Path) -> UpsertRe
         if current is None:
             records[event_id] = incoming
             inserted += 1
-        elif _normalized_record(current) != _normalized_record(incoming):
-            records[event_id] = incoming
+        elif _normalized_record(current) != _normalized_record(_merge_record(current, incoming)):
+            records[event_id] = _merge_record(current, incoming)
             updated += 1
         else:
             unchanged += 1
@@ -101,6 +113,7 @@ def _fixture_record(fixture: Fixture) -> dict[str, object]:
         zip(
             HEADERS,
             [
+                fixture.sync_state,
                 fixture.list_type,
                 fixture.competition_name,
                 fixture.stage_name,
@@ -158,11 +171,17 @@ def _read_existing_records(output_path: Path) -> dict[str, dict[str, object]]:
             continue
 
         record = {header: raw_record.get(header, "") for header in HEADERS}
+        if not record["Sync State"]:
+            record["Sync State"] = _sync_state_from_legacy_record(record)
         if not record["List Type"]:
             record["List Type"] = "fixtures"
         records[event_id] = record
 
     return records
+
+
+def read_match_records(output_path: Path) -> dict[str, dict[str, object]]:
+    return _read_existing_records(output_path)
 
 
 def _write_records_xlsx(records: list[dict[str, object]], output_path: Path) -> None:
@@ -184,6 +203,25 @@ def _write_records_xlsx(records: list[dict[str, object]], output_path: Path) -> 
 
 def _normalized_record(record: dict[str, object]) -> dict[str, str]:
     return {header: str(record.get(header, "") or "") for header in HEADERS}
+
+
+def _merge_record(current: dict[str, object], incoming: dict[str, object]) -> dict[str, object]:
+    merged = dict(incoming)
+    for header in PRESERVE_IF_INCOMING_EMPTY:
+        if not merged.get(header) and current.get(header):
+            merged[header] = current[header]
+    return merged
+
+
+def _sync_state_from_legacy_record(record: dict[str, object]) -> str:
+    status = str(record.get("Status", "") or "")
+    if status == "Finished":
+        return "Finalized"
+    if status == "Live":
+        return "Live"
+    if status == "Upcoming":
+        return "Scheduled"
+    return status or "Unknown"
 
 
 def _record_sort_key(record: dict[str, object]) -> tuple[str, str, str]:

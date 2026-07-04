@@ -46,6 +46,7 @@ def _fixture(
     raw_status: str = "NS",
 ) -> Fixture:
     return Fixture(
+        sync_state="Finalized" if status == "Finished" else "Scheduled",
         list_type="fixtures",
         competition_id="734",
         competition_name="World Cup",
