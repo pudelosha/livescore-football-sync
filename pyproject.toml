@@ -22,6 +22,10 @@ dev = [
 
 [project.scripts]
 livescore-fixtures = "livescore_scraper.cli:main"
+livescore-schedule-sync = "livescore_scraper.scripts:schedule_main"
+livescore-live-sync = "livescore_scraper.scripts:live_main"
+livescore-finalize-sync = "livescore_scraper.scripts:finalize_main"
+livescore-results-sync = "livescore_scraper.scripts:results_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

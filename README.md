@@ -17,6 +17,15 @@ python scrape_results.py
 python scrape_results.py "https://www.livescore.com/en/football/international/world-cup-2026/"
 ```
 
+Dedicated scripts:
+
+```powershell
+python schedule_sync.py
+python live_sync.py
+python finalize_sync.py
+python results_sync.py
+```
+
 Default output:
 
 ```text
@@ -34,6 +43,9 @@ python scrape_results.py --mode results
 python scrape_results.py --limit 200
 python scrape_results.py --timezone-offset 0
 python scrape_results.py --insecure
+python live_sync.py --loop
+python finalize_sync.py --loop --interval-seconds 60
+python schedule_sync.py --loop --max-runs 1
 ```
 
 Use `--insecure` only if local Python TLS verification cannot validate the LiveScore certificate. The project includes `truststore` so normal runs can use the Windows certificate store.
@@ -46,10 +58,17 @@ Each run syncs the workbook instead of replacing it blindly:
 
 Suggested service modes:
 
-- `--mode schedule`: hourly fixture schedule sync. Calls only the competition `/fixtures/` endpoint and updates future/live rows, including unknown teams that later become known.
-- `--mode live`: frequent live sync. Also calls only the competition `/fixtures/` endpoint, so it updates all live matches for the competition without one request per match.
-- `--mode finalize`: frequent closing sync. Calls competition `/fixtures/` and `/results/`; when a due match disappears from fixtures, results data can finalize it. Individual `/incidents/soccer/{eventId}` calls are only used when finished matches need regular-time / extra-time / penalty breakdown and are skipped once that detail already exists locally.
-- `--mode results`: results-only safety sync, useful for a daily reconciliation job.
+- `schedule_sync.py`: hourly fixture schedule sync. Calls only the competition `/fixtures/` endpoint and builds/updates the backend-like workbook from schedule data, including unknown teams that later become known.
+- `live_sync.py`: frequent live sync. Also calls only the competition `/fixtures/` endpoint, so it updates all live matches for the competition without one request per match.
+- `finalize_sync.py`: frequent closing sync. Calls competition `/fixtures/` and `/results/`; when a due match disappears from fixtures, results data can finalize it. Individual `/incidents/soccer/{eventId}` calls are only used when finished matches need regular-time / extra-time / penalty breakdown and are skipped once that detail already exists locally.
+- `results_sync.py`: results-only safety sync, useful for a daily reconciliation job.
+
+Each dedicated script is one-shot by default. Add `--loop` to run it like a simple hosted service. Default loop intervals are:
+
+- `schedule_sync.py`: 3600 seconds.
+- `live_sync.py`: 60 seconds.
+- `finalize_sync.py`: 60 seconds.
+- `results_sync.py`: 86400 seconds.
 
 Workbook states:
 
