@@ -46,7 +46,7 @@ python scrape_results.py --mode schedule
 python scrape_results.py --mode live
 python scrape_results.py --mode finalize
 python scrape_results.py --mode results
-python scrape_results.py --limit 200
+python scrape_results.py --limit 500
 python scrape_results.py --timezone-offset 0
 python scrape_results.py --insecure
 python live_sync.py --loop
@@ -107,7 +107,7 @@ LiveScore is a Next.js app. The useful structure is:
 {PUBLIC_API_URL}/v1/api/app/incidents/soccer/{eventId}?locale={locale}
 ```
 
-For the current target page, the competition id is `734`. The default `limit=200` is intentionally high enough to collect all currently returned fixtures and results.
+For the current target page, the competition id is `734`. The default `limit=500` is intentionally high enough to collect full league seasons such as the 380-match Premier League schedule.
 
 The incidents endpoint is used when a finished match needs a score breakdown:
 

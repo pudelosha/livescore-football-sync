@@ -44,7 +44,7 @@ class LiveScoreScraper:
     def __init__(
         self,
         competition_url: str = DEFAULT_COMPETITION_URL,
-        limit: int = 200,
+        limit: int = 500,
         timezone_offset: str = "0",
         locale: str | None = None,
         verify_tls: bool = True,

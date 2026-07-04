@@ -57,7 +57,7 @@ def build_parser(
                 "finalize=fixtures+results for closing due matches, results=results only."
             ),
         )
-    parser.add_argument("--limit", type=int, default=200, help="Maximum rows to request per LiveScore page type.")
+    parser.add_argument("--limit", type=int, default=500, help="Maximum rows to request per LiveScore page type.")
     parser.add_argument(
         "--timezone-offset",
         default="0",
