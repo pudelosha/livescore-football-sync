@@ -24,7 +24,8 @@ def test_upsert_fixtures_xlsx_inserts_updates_and_keeps_existing_rows(tmp_path):
     assert second_result.total == 2
 
     workbook = load_workbook(output_path, read_only=True, data_only=True)
-    rows = list(workbook.active.iter_rows(values_only=True))
+    assert workbook.sheetnames == ["Tournament", "Teams", "Matches"]
+    rows = list(workbook["Matches"].iter_rows(values_only=True))
     headers = rows[0]
     event_id_index = headers.index("Event ID")
     home_score_index = headers.index("Home Score")
@@ -51,6 +52,10 @@ def _fixture(
         competition_id="734",
         competition_name="World Cup",
         competition_country="International",
+        competition_url_name="world-cup-2026",
+        category_code="world-cup-2026",
+        category_name="World Cup 2026",
+        category_transliterated_name="world-cup-2026",
         stage_id="19985",
         stage_name="R16",
         stage_code="round-of-16",
@@ -60,6 +65,8 @@ def _fixture(
         away_team=away_team,
         home_abbr="HOM",
         away_abbr="AWY",
+        home_team_image="home.png",
+        away_team_image="away.png",
         home_team_id="1",
         away_team_id="2",
         home_score=home_score,

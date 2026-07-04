@@ -11,6 +11,10 @@ class Fixture:
     competition_id: str
     competition_name: str
     competition_country: str
+    competition_url_name: str
+    category_code: str
+    category_name: str
+    category_transliterated_name: str
     stage_id: str
     stage_name: str
     stage_code: str
@@ -20,6 +24,8 @@ class Fixture:
     away_team: str
     home_abbr: str
     away_abbr: str
+    home_team_image: str
+    away_team_image: str
     home_team_id: str
     away_team_id: str
     home_score: str
