@@ -185,7 +185,9 @@ def _scrape_for_mode(scraper: LiveScoreScraper, mode: str) -> list[Fixture]:
     if mode == "full":
         return scraper.scrape()
     if mode == "schedule":
-        return scraper.scrape_page("fixtures", enrich_score_breakdowns=False)
+        fixtures = scraper.scrape_page("fixtures", enrich_score_breakdowns=False)
+        results = scraper.scrape_page("results", enrich_score_breakdowns=False)
+        return sorted(fixtures + results, key=lambda fixture: fixture.kickoff or datetime.max)
     if mode == "live":
         return scraper.scrape_page("fixtures", enrich_score_breakdowns=False)
     if mode == "results":

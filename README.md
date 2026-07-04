@@ -64,7 +64,7 @@ Each run syncs the workbook instead of replacing it blindly:
 
 Suggested service modes:
 
-- `schedule_sync.py`: hourly fixture schedule sync. Calls only the competition `/fixtures/` endpoint and builds/updates the backend-like workbook tabs from schedule data, including unknown teams that later become known.
+- `schedule_sync.py`: hourly tournament workbook sync. Calls competition `/fixtures/` plus `/results/` to build/update the backend-like workbook tabs, including active fixtures, completed-match teams, eliminated teams, and unknown teams that later become known. It does not call individual incident endpoints.
 - `live_sync.py`: frequent live sync. Also calls only the competition `/fixtures/` endpoint, so it updates all live matches for the competition without one request per match.
 - `finalize_sync.py`: frequent closing sync. Calls competition `/fixtures/` and `/results/`; when a due match disappears from fixtures, results data can finalize it. Individual `/incidents/soccer/{eventId}` calls are only used when finished matches need regular-time / extra-time / penalty breakdown and are skipped once that detail already exists locally.
 - `results_sync.py`: results-only safety sync, useful for a daily reconciliation job.
