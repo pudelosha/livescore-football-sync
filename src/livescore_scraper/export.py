@@ -274,7 +274,7 @@ def _tournament_records(records: list[dict[str, object]]) -> list[dict[str, obje
             continue
         tournament = {
             "Competition ID": competition_id,
-            "Tournament Name": record.get("Category Name") or record.get("Competition", ""),
+            "Tournament Name": _tournament_name(record),
             "Competition Type": record.get("Competition Type", ""),
             "Competition Code": record.get("Competition Code", ""),
             "Category Code": record.get("Category Code", ""),
@@ -292,6 +292,15 @@ def _is_preferred_tournament_record(existing: dict[str, object], incoming: dict[
     existing_source = str(existing.get("Source Endpoint", ""))
     incoming_source = str(incoming.get("Source Endpoint", ""))
     return "fixtures-w" in incoming_source and "fixtures-w" not in existing_source
+
+
+def _tournament_name(record: dict[str, object]) -> object:
+    category_name = record.get("Category Name", "")
+    competition_type = record.get("Competition Type", "")
+    competition = record.get("Competition", "")
+    if category_name and category_name != competition_type:
+        return category_name
+    return competition or category_name
 
 
 def _team_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
